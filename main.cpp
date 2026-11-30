@@ -100,7 +100,7 @@ void saveLog(const string& hospital, const string& bloodType,
     if (!file) { cerr << "Could not open log file.\n"; return; }
 
     int ml = 0;
-    for (const BloodUnit* u : units) ml += u->quantityML;
+    for (const BloodUnit* u : units) ml += u->ml;
 
     file << "=== Dispatch Record ===\n"
          << "Hospital  : " << hospital << "\n"
@@ -145,7 +145,7 @@ int dispatch(Graph& g, Hospital* hosp, const string& type,
             usedBanks.insert(bank->id);
 
             int ml = 0;
-            for (const BloodUnit* u : units) ml += u->quantityML;
+            for (const BloodUnit* u : units) ml += u->ml;
             remaining -= ml;
             delivered += ml;
 
@@ -177,7 +177,7 @@ bool askRequest(Graph& g, Hospital*& hosp, string& type, int& ml) {
         if (p.second->getType() == "Hospital") {
             Hospital* h = static_cast<Hospital*>(p.second);
             cout << "    " << h->id << ". " << h->name
-                 << "  (urgency " << h->urgencyLevel << ")\n";
+                 << "  (urgency " << h->urgency << ")\n";
         }
 
     int hid;
@@ -248,7 +248,7 @@ int main() {
             Hospital* hosp; string type; int ml;
             if (askRequest(*graph, hosp, type, ml))
                 scheduler.enqueue(BloodRequest(hosp->id, hosp->name, type,
-                                               ml, hosp->urgencyLevel, true));
+                                               ml, hosp->urgency, true));
         }
         else if (choice == 8) {
             int total = 0;
