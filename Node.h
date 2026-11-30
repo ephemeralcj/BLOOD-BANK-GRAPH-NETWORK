@@ -7,8 +7,6 @@
 #include "BloodUnit.h"
 using namespace std;
 
-// Node: base class for every place on the map (hospital or blood bank).
-// getType() is pure virtual, so each subclass must say what it is.
 class Node {
 public:
     int    id;
@@ -22,31 +20,27 @@ public:
     virtual ~Node() {}
 };
 
-// Hospital: sends blood requests. urgency 1 = routine, 3 = critical.
 class Hospital : public Node {
 public:
-    int    urgencyLevel;
-    string pendingRequest;   // blood type being requested, "" if none
+    int    urgency;          // 1 routine, 3 critical
+    string pendingRequest;
 
     Hospital(int id, const string& name, float lat, float lon, int urgency = 1)
-        : Node(id, name, lat, lon), urgencyLevel(urgency) {}
+        : Node(id, name, lat, lon), urgency(urgency) {}
 
     string getType() const override { return "Hospital"; }
 
     void sendRequest(const string& bloodType) {
         pendingRequest = bloodType;
         cout << "[REQUEST] " << name << " needs " << bloodType
-             << " (urgency " << urgencyLevel << ")\n";
+             << " (urgency " << urgency << ")\n";
     }
-    void clearRequest() { pendingRequest = ""; }
+
+    void clearRequest() { pendingRequest.clear(); }
 };
 
-// How a bank's bags are matched to a request:
-//   Exact      = same blood type only
-//   Substitute = a different but compatible type
 enum class MatchMode { Exact, Substitute };
 
-// BloodBank: owns a list of BloodUnit pointers (freed in the destructor).
 class BloodBank : public Node {
 public:
     vector<BloodUnit*> stock;
@@ -54,7 +48,6 @@ public:
     BloodBank(int id, const string& name, float lat, float lon)
         : Node(id, name, lat, lon) {}
 
-    // Owning raw pointers, so copying would double-delete
     BloodBank(const BloodBank&) = delete;
     BloodBank& operator=(const BloodBank&) = delete;
 
@@ -62,11 +55,10 @@ public:
         for (BloodUnit* u : stock) delete u;
     }
 
-    void addUnit(BloodUnit* unit) { stock.push_back(unit); }
-
     string getType() const override { return "BloodBank"; }
 
-    // Is this bag usable for the request in the given mode?
+    void addUnit(BloodUnit* unit) { stock.push_back(unit); }
+
     static bool usable(const BloodUnit* u, const BloodType& wanted, MatchMode mode) {
         if (!u->isValid()) return false;
         if (mode == MatchMode::Exact) return u->type == wanted;
@@ -79,29 +71,31 @@ public:
         return false;
     }
 
-    // Take bags until needML is covered. Whole bags only, so the total
-    // can slightly exceed needML. Least-universal types go first and the
-    // soonest-to-expire bag goes first. The caller must delete the bags.
-    vector<BloodUnit*> dispense(const BloodType& wanted, MatchMode mode, int needML) {
+    // Hands over whole bags until the amount is covered, so the total
+    // can run a bit over. The caller deletes what comes back.
+    vector<BloodUnit*> dispense(const BloodType& wanted, MatchMode mode, int needed) {
         vector<BloodUnit*> candidates;
         for (BloodUnit* u : stock)
             if (usable(u, wanted, mode)) candidates.push_back(u);
 
+        // Most antigens first, so O- is the last thing to leave the shelf.
+        // Ties go to whichever bag expires soonest.
         sort(candidates.begin(), candidates.end(),
              [](const BloodUnit* a, const BloodUnit* b) {
-                 int sa = a->type.antigenScore(), sb = b->type.antigenScore();
-                 if (sa != sb) return sa < sb;
-                 return a->expiryDate < b->expiryDate;
+                 int sa = a->type.universality();
+                 int sb = b->type.universality();
+                 if (sa != sb) return sa > sb;
+                 return a->expiry < b->expiry;
              });
 
         vector<BloodUnit*> taken;
-        int sum = 0;
+        int total = 0;
         for (BloodUnit* u : candidates) {
-            if (sum >= needML) break;
+            if (total >= needed) break;
             taken.push_back(u);
-            sum += u->quantityML;
+            total += u->ml;
         }
-        // Remove the taken bags from stock (ownership moves to the caller)
+
         stock.erase(remove_if(stock.begin(), stock.end(),
                     [&](BloodUnit* u) {
                         return find(taken.begin(), taken.end(), u) != taken.end();
@@ -109,23 +103,30 @@ public:
         return taken;
     }
 
-    // Delete expired bags, return how many were removed
     int removeExpired() {
         int removed = 0;
         for (auto it = stock.begin(); it != stock.end();) {
-            if (!(*it)->isValid()) { delete *it; it = stock.erase(it); ++removed; }
-            else ++it;
+            if (!(*it)->isValid()) {
+                delete *it;
+                it = stock.erase(it);
+                ++removed;
+            } else {
+                ++it;
+            }
         }
         return removed;
     }
 
     void printStock() const {
         cout << "  Stock at " << name << ":\n";
-        if (stock.empty()) { cout << "    (empty)\n"; return; }
+        if (stock.empty()) {
+            cout << "    (empty)\n";
+            return;
+        }
         for (const BloodUnit* u : stock) {
-            cout << "    [" << u->serialID << "] " << u->type.label
-                 << "  " << u->quantityML << "ml"
-                 << "  expires in " << u->daysRemaining() << " days"
+            cout << "    [" << u->serial << "] " << u->type.label
+                 << "  " << u->ml << "ml"
+                 << "  expires in " << u->daysLeft() << " days"
                  << (u->isValid() ? "" : "  [EXPIRED]") << "\n";
         }
     }
