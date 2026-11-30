@@ -11,7 +11,6 @@
 #include "Node.h"
 using namespace std;
 
-// Thrown when no reachable bank has a usable bag
 class BloodNotFoundException : public exception {
     string msg;
 public:
@@ -20,7 +19,6 @@ public:
     const char* what() const noexcept override { return msg.c_str(); }
 };
 
-// Edge: a road between two nodes (distance in km, time in minutes)
 struct Edge {
     int   fromID, toID;
     float distanceKM;
@@ -30,15 +28,12 @@ struct Edge {
         : fromID(f), toID(t), distanceKM(d), travelTimeMin(tt) {}
 };
 
-// Graph: nodes in an unordered_map (fast lookup by ID) and roads in an
-// adjacency list. Dijkstra finds the nearest bank that can help.
 class Graph {
 public:
     unordered_map<int, Node*> nodes;
     unordered_map<int, vector<Edge>> adj;
 
     Graph() = default;
-    // The graph owns raw pointers, so copying is not allowed
     Graph(const Graph&) = delete;
     Graph& operator=(const Graph&) = delete;
 
@@ -48,52 +43,47 @@ public:
 
     void addNode(Node* node) {
         nodes[node->id] = node;
-        adj[node->id];   // make sure an entry exists even with no roads
+        adj[node->id];
     }
 
-    // Roads work both ways
-    void addEdge(int fromID, int toID, float distKM, int travelMin) {
-        adj[fromID].emplace_back(fromID, toID, distKM, travelMin);
-        adj[toID].emplace_back(toID, fromID, distKM, travelMin);
+    void addEdge(int a, int b, float km, int minutes) {
+        adj[a].emplace_back(a, b, km, minutes);
+        adj[b].emplace_back(b, a, km, minutes);
     }
 
-    // Dijkstra's algorithm.
-    // What: find the shortest path from a hospital to the nearest bank
-    //       that has a usable bag (right type, not expired).
-    // How:  1. Start at the source with distance 0 in a min-heap.
-    //       2. Pop the closest unsettled node.
-    //       3. If it is a bank with a usable bag (and not in 'skip') -> done.
-    //       4. Otherwise relax its roads and repeat.
-    // 'skip' holds banks we already used, so the next call finds the next
-    // nearest one. Throws BloodNotFoundException if nothing is reachable.
+    // Nearest bank that has something usable. Banks in 'skip' are ignored,
+    // which is how dispatch() asks for the next closest one.
     vector<Node*> dijkstra(int sourceID, const BloodType& wanted,
                            MatchMode mode = MatchMode::Exact,
                            const unordered_set<int>& skip = {}) {
         if (nodes.find(sourceID) == nodes.end())
             throw runtime_error("Unknown source node.");
 
-        unordered_map<int, float> dist;   // best known distance
-        unordered_map<int, int>   from;   // previous node on that path
+        unordered_map<int, float> dist;
+        unordered_map<int, int>   from;
         for (auto& p : nodes) {
             dist[p.first] = numeric_limits<float>::infinity();
             from[p.first] = -1;
         }
         dist[sourceID] = 0.0f;
 
-        using Entry = pair<float, int>;   // (distance, nodeID)
+        using Entry = pair<float, int>;
         priority_queue<Entry, vector<Entry>, greater<Entry>> minHeap;
         minHeap.push({0.0f, sourceID});
 
-        int targetID = -1;
+        int target = -1;
         while (!minHeap.empty()) {
             auto [d, id] = minHeap.top();
             minHeap.pop();
-            if (d > dist[id]) continue;   // outdated heap entry
+            if (d > dist[id]) continue;
 
             Node* cur = nodes.at(id);
             if (cur->getType() == "BloodBank" && skip.count(id) == 0) {
                 BloodBank* bank = static_cast<BloodBank*>(cur);
-                if (bank->hasUsable(wanted, mode)) { targetID = id; break; }
+                if (bank->hasUsable(wanted, mode)) {
+                    target = id;
+                    break;
+                }
             }
 
             for (const Edge& e : adj.at(id)) {
@@ -106,17 +96,14 @@ public:
             }
         }
 
-        if (targetID == -1) throw BloodNotFoundException(wanted.label);
+        if (target == -1) throw BloodNotFoundException(wanted.label);
 
-        // Walk backwards from the bank to the source, then flip
         vector<Node*> path;
-        for (int at = targetID; at != -1; at = from[at]) path.push_back(nodes.at(at));
+        for (int at = target; at != -1; at = from[at]) path.push_back(nodes.at(at));
         reverse(path.begin(), path.end());
         return path;
     }
 
-    // Find the road between two neighbouring nodes. Picks the shortest if
-    // there are several.
     const Edge* findEdge(int a, int b) const {
         const Edge* best = nullptr;
         for (const Edge& e : adj.at(a))
